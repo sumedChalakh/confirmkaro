@@ -112,3 +112,116 @@ def save_decision(visit_id, customer_id, decision, reason, needs_human=False, me
         "needs_human": needs_human,
         "meta": meta or {},
     }).inserted_id
+
+
+def get_visit(visit_id):
+    with pg_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT v.id, v.customer_id, c.name, v.visit_date, v.slot, c.do_not_call, v.status
+                FROM visits v
+                JOIN customers c ON c.id = v.customer_id
+                WHERE v.id = %s
+                """,
+                (visit_id,),
+            )
+            row = cur.fetchone()
+    if not row:
+        return None
+    return {
+        "visit_id": row[0],
+        "customer_id": row[1],
+        "customer_name": row[2],
+        "visit_date": row[3],
+        "slot": row[4],
+        "do_not_call": row[5],
+        "status": row[6],
+    }
+
+
+def update_visit(visit_id, status=None, needs_human=None, problem=None, landmark=None, slot=None):
+    sets, vals = [], []
+    if status is not None:
+        sets.append("status = %s")
+        vals.append(status)
+    if needs_human is not None:
+        sets.append("needs_human = %s")
+        vals.append(needs_human)
+    if problem is not None:
+        sets.append("issue = %s")
+        vals.append(problem)
+    if landmark is not None:
+        sets.append("landmark = %s")
+        vals.append(landmark)
+    if slot is not None:
+        sets.append("slot = %s")
+        vals.append(slot)
+    if not sets:
+        return
+    vals.append(visit_id)
+    with pg_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(f"UPDATE visits SET {', '.join(sets)} WHERE id = %s", tuple(vals))
+        conn.commit()
+
+
+def set_schedule_status(visit_id, visit_date, status, reason=""):
+    with pg_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE schedule
+                SET status = %s, reason = %s
+                WHERE visit_id = %s AND visit_date = %s AND status IN ('booked', 'held')
+                """,
+                (status, reason, visit_id, visit_date),
+            )
+        conn.commit()
+
+
+def move_slot(visit_id, visit_date, new_slot, reason="Rescheduled"):
+    """Move a visit's booked schedule row to a free tech in new_slot inside one transaction."""
+    with pg_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id FROM technicians t
+                WHERE t.active = TRUE
+                  AND NOT EXISTS (
+                      SELECT 1 FROM schedule s
+                      WHERE s.tech_id = t.id AND s.visit_date = %s AND s.slot = %s AND s.status = 'booked'
+                  )
+                ORDER BY t.id
+                LIMIT 1
+                """,
+                (visit_date, new_slot),
+            )
+            tech = cur.fetchone()
+            if not tech:
+                return None
+            tech_id = tech[0]
+            cur.execute(
+                """
+                UPDATE schedule
+                SET status = 'cancelled', reason = 'Moved to ' || %s
+                WHERE visit_id = %s AND visit_date = %s AND status IN ('booked', 'held')
+                """,
+                (new_slot, visit_id, visit_date),
+            )
+            cur.execute(
+                """
+                INSERT INTO schedule (visit_id, tech_id, visit_date, slot, status, reason)
+                VALUES (%s, %s, %s, %s, 'booked', %s)
+                RETURNING id
+                """,
+                (visit_id, tech_id, visit_date, new_slot, reason),
+            )
+            sched_id = cur.fetchone()[0]
+            cur.execute(
+                "UPDATE visits SET slot = %s, status = 'reschedule' WHERE id = %s",
+                (new_slot, visit_id),
+            )
+        conn.commit()
+    return sched_id
+
