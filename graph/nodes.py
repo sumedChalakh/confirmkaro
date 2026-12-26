@@ -248,6 +248,15 @@ def detail_node(state):
             })
             return base
 
+        # 3b. LLM unavailable after retries
+        if details.get("llm_error"):
+            base.update({
+                "needs_human": True,
+                "reason": "LLM unavailable",
+                "next_node": "handoff",
+            })
+            return base
+
         # 4. Pressed 1 then "I will not be home"
         if state.get("not_home_asked"):
             if details.get("intent") == "cancel":
@@ -331,7 +340,7 @@ def rag_node(state):
             "path": path, "transcript": transcript,
             "rag_result": res, "rag_done": True, "next_node": "detail",
         }
-        if not res["found"]:
+        if not res["found"] or res.get("needs_human"):
             db.save_decision(
                 state["visit_id"], state["customer_id"],
                 "human_ticket", f"Unknown question: {q}",

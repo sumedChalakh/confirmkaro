@@ -1,3 +1,4 @@
+import re
 import time
 from typing import Literal, Optional
 from pydantic import BaseModel, Field
@@ -31,6 +32,7 @@ class Detail(BaseModel):
     do_not_call: bool = False
     question: Optional[str] = None
     lang: Literal["en", "hi", "hinglish"] = "en"
+    llm_error: bool = False
 
 
 PROMPT = ChatPromptTemplate.from_messages([
@@ -59,12 +61,35 @@ def kw_flags(text: str) -> tuple[bool, bool]:
     return urg, dnd
 
 
+def log_err(source: str, err: Exception):
+    msg = str(err)
+    if config.GROQ_API_KEY:
+        msg = msg.replace(config.GROQ_API_KEY, "***")
+    print(f"[{source} error] {type(err).__name__}: {msg}")
+
+
+def retry_wait(err: Exception, attempt: int) -> float:
+    wait = float(attempt + 1)
+    resp = getattr(err, "response", None)
+    if resp is not None:
+        hdr = getattr(resp, "headers", {}).get("retry-after")
+        if hdr:
+            try:
+                wait = float(hdr)
+            except ValueError:
+                pass
+    match = re.search(r"try again in\s*([\d.]+)\s*s", str(err), re.I)
+    if match:
+        wait = max(wait, float(match.group(1)))
+    return min(wait, config.LLM_MAX_WAIT)
+
+
 def extract(text: str) -> dict:
     kw_urg, kw_dnd = kw_flags(text)
     slots_str = ", ".join(config.SLOTS)
-    fallback = Detail(unclear=True, urgent=kw_urg, do_not_call=kw_dnd)
+    fallback = Detail(unclear=True, urgent=kw_urg, do_not_call=kw_dnd, llm_error=True)
 
-    for attempt in range(3):
+    for attempt in range(config.LLM_MAX_RETRIES):
         try:
             llm = ChatGroq(
                 api_key=config.GROQ_API_KEY,
@@ -74,14 +99,16 @@ def extract(text: str) -> dict:
             res = (PROMPT | llm).invoke({"slots": slots_str, "text": text})
             res.urgent = res.urgent or kw_urg
             res.do_not_call = res.do_not_call or kw_dnd
+            res.llm_error = False
             if res.slot and res.slot not in config.SLOTS:
                 res.slot = None
                 res.unclear = True
             return res.model_dump()
         except Exception as err:
+            log_err("extract", err)
             msg = str(err).lower()
-            if ("429" in msg or "rate limit" in msg) and attempt < 2:
-                time.sleep(attempt + 1)
+            if ("429" in msg or "rate limit" in msg) and attempt < config.LLM_MAX_RETRIES - 1:
+                time.sleep(retry_wait(err, attempt))
                 continue
             return fallback.model_dump()
 

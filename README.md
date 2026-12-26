@@ -41,7 +41,9 @@ Copy-Item .env.example .env
 In `.env`, set:
 - `GROQ_API_KEY` — your Groq API key
 - `GROQ_MODEL` — e.g. `openai/gpt-oss-20b`
-- `LANGSMITH_API_KEY` — your LangSmith key (and `LANGSMITH_ENDPOINT` if required by your workspace)
+- `LANGSMITH_API_KEY` — your LangSmith key
+- `LANGSMITH_ENDPOINT` — e.g. `https://aws.api.smith.langchain.com` (set this if your LangSmith workspace uses the AWS endpoint; otherwise omit or use default)
+- `LLM_MAX_RETRIES`, `LLM_MAX_WAIT`, `DAY_CALL_DELAY` — rate-limit retry settings and delay between visits in `run_day.py`
 - `PG_PORT` / `PG_URL` — default `5432`; if another local Postgres uses `5432`, set both to `5433`
 
 ```powershell

@@ -1,3 +1,4 @@
+import time
 from pathlib import Path
 from pydantic import BaseModel, Field
 from langchain_core.documents import Document
@@ -6,15 +7,17 @@ from langchain_community.embeddings import HuggingFaceEmbeddings
 from langchain_community.vectorstores import FAISS
 from langchain_groq import ChatGroq
 import config
+import extract
 
 DATA_DIR = Path(__file__).parent / "data"
 INDEX_DIR = Path(__file__).parent / "faiss_index"
 
 
 class RagAnswer(BaseModel):
-    found: bool = Field(description="True only if the answer is explicitly in the context")
+    found: bool = Field(description="True only if the exact answer is explicitly in the context")
+    needs_human: bool = Field(default=False, description="True if not found OR if customer asks for exact/final repair cost or amount")
     answer: str = Field(description="Short reply in the customer's language (English, Hindi, or Hinglish)")
-    source: str = Field(description="Source filename if found, else empty string")
+    source: str = Field(description="Source filename if found and needs_human is false, else empty string")
 
 
 PROMPT = ChatPromptTemplate.from_messages([
@@ -22,9 +25,13 @@ PROMPT = ChatPromptTemplate.from_messages([
         "system",
         "You are a support assistant for a home appliance repair service.\n"
         "Answer ONLY using the provided context. Never guess prices or repair costs.\n"
-        "If the context does not directly answer the question, or asks for a final repair cost, "
-        "set found=false, source='', and say you do not know and that a team member will reply.\n"
-        "Reply in the same language as the question (English, Hindi, or Hinglish).",
+        "Rules:\n"
+        "- For visit/inspection charge questions (₹299), answer directly with found=true, needs_human=false, source='prices.md'.\n"
+        "- If the customer asks for the exact or final repair cost/amount, even if the context explains how quoting works: "
+        "set found=false, needs_human=true, source='', and say we cannot give the repair cost now and a team member will follow up. Never state a repair amount.\n"
+        "- If the context does not directly answer the question: "
+        "set found=false, needs_human=true, source='', and say you do not know and that a team member will reply.\n"
+        "- Reply in the same language as the question (English, Hindi, or Hinglish).",
     ),
     ("human", "Context:\n{context}\n\nQuestion: {question}"),
 ])
@@ -62,22 +69,35 @@ def get_store():
 def answer(question: str) -> dict:
     fallback = {
         "found": False,
+        "needs_human": True,
         "answer": "I don't know the answer to that. A team member will reply shortly.",
         "source": "",
     }
-    try:
-        docs = get_store().similarity_search(question, k=config.RAG_K)
-        context = "\n\n".join(
-            f"[{d.metadata.get('source', '')}]\n{d.page_content}" for d in docs
-        )
-        llm = ChatGroq(
-            api_key=config.GROQ_API_KEY,
-            model=config.GROQ_MODEL,
-            temperature=0,
-        ).with_structured_output(RagAnswer)
-        res = (PROMPT | llm).invoke({"context": context, "question": question})
-        if not res.found:
-            return {"found": False, "answer": res.answer or fallback["answer"], "source": ""}
-        return res.model_dump()
-    except Exception:
-        return fallback
+    for attempt in range(config.LLM_MAX_RETRIES):
+        try:
+            docs = get_store().similarity_search(question, k=config.RAG_K)
+            context = "\n\n".join(
+                f"[{d.metadata.get('source', '')}]\n{d.page_content}" for d in docs
+            )
+            llm = ChatGroq(
+                api_key=config.GROQ_API_KEY,
+                model=config.GROQ_MODEL,
+                temperature=0,
+            ).with_structured_output(RagAnswer)
+            res = (PROMPT | llm).invoke({"context": context, "question": question})
+            if not res.found or res.needs_human:
+                return {
+                    "found": False,
+                    "needs_human": True,
+                    "answer": res.answer or fallback["answer"],
+                    "source": "",
+                }
+            return res.model_dump()
+        except Exception as err:
+            extract.log_err("rag", err)
+            msg = str(err).lower()
+            if ("429" in msg or "rate limit" in msg) and attempt < config.LLM_MAX_RETRIES - 1:
+                time.sleep(extract.retry_wait(err, attempt))
+                continue
+            return fallback
+    return fallback

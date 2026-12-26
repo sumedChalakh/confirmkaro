@@ -1,3 +1,4 @@
+import time
 from typing import TypedDict
 from langgraph.graph import StateGraph, END
 import config
@@ -18,7 +19,10 @@ class DayState(TypedDict, total=False):
 
 def run_calls_node(state: DayState):
     results = []
-    for vid, inputs in state.get("call_script", []):
+    script = state.get("call_script", [])
+    for idx, (vid, inputs) in enumerate(script):
+        if idx > 0 and config.DAY_CALL_DELAY > 0:
+            time.sleep(config.DAY_CALL_DELAY)
         res = run_visit(vid, inputs=inputs)
         results.append(res)
     return {

@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 import config
 import db
@@ -122,7 +123,16 @@ def run_waitlist_no_reply_case():
 
 
 def main():
+    only = None
+    if "--case" in sys.argv:
+        idx = sys.argv.index("--case")
+        only = int(sys.argv[idx + 1])
+
     rows = []
+
+    def add(num, fn):
+        if only is None or only == num:
+            rows.append(fn())
 
     # Case 1: Presses 7
     def c1(res):
@@ -130,7 +140,7 @@ def main():
         cs = call_statuses(1)
         assert len(cs) == 2 and all(s == "wrong_key" for s, _ in cs), f"calls={cs}"
         assert res["needs_human"] is True
-    rows.append(run_case(1, "Presses 7", 1, ["7", "7"], c1))
+    add(1, lambda: run_case(1, "Presses 7", 1, ["7", "7"], c1))
 
     # Case 2: No answer
     def c2(res):
@@ -139,35 +149,35 @@ def main():
         assert len(cs) == 2 and all(s == "no_answer" for s, _ in cs), f"calls={cs}"
         assert visit_status(2)[0] == "held"
         assert schedule_status(2)[0] == "held"
-    rows.append(run_case(2, "No answer", 2, ["", ""], c2))
+    add(2, lambda: run_case(2, "No answer", 2, ["", ""], c2))
 
     # Case 3: Pressed 1, then "Actually, I will not be home" -> asks cancel/reschedule
     def c3(res):
         assert has_agent_text(res, "cancel or reschedule"), "did not ask cancel or reschedule"
         assert visit_status(3)[0] != "confirmed", "left as confirmed"
         assert res["decision"] == "cancelled", f"decision={res.get('decision')}"
-    rows.append(run_case(3, "Not home after pressing 1", 3, ["1", "Actually, I will not be home.", "cancel"], c3))
+    add(3, lambda: run_case(3, "Not home after pressing 1", 3, ["1", "Actually, I will not be home.", "cancel"], c3))
 
     # Case 4: Vague time -> one clarifying Q -> still vague -> human
     def c4(res):
         assert res["clarify_count"] == 1, f"clarify_count={res.get('clarify_count')}"
         assert res["path"] == ["call", "detail", "detail", "handoff"], f"path={res['path']}"
         assert res["needs_human"] is True
-    rows.append(run_case(4, "Vague time after lunch", 4, ["1", "Come sometime after lunch, maybe.", "Sometime later maybe."], c4))
+    add(4, lambda: run_case(4, "Vague time after lunch", 4, ["1", "Come sometime after lunch, maybe.", "Sometime later maybe."], c4))
 
     # Case 5: Asks for full slot 09-11 (Visit 4 is in 11-13)
     def c5(res):
         assert has_agent_text(res, "is full") and has_agent_text(res, "available slots"), "did not offer free slots"
         assert decide.duplicate_slots(config.tomorrow()) == [], "double booking detected"
         assert schedule_status(4) == ("booked", "14-16"), f"schedule={schedule_status(4)}"
-    rows.append(run_case(5, "Full slot 09-11", 4, ["3", "Move to 09-11, fridge leaking, near Mall.", "14-16 works, fridge leaking, near Mall."], c5))
+    add(5, lambda: run_case(5, "Full slot 09-11", 4, ["3", "Move to 09-11, fridge leaking, near Mall.", "14-16 works, fridge leaking, near Mall."], c5))
 
     # Case 6: Burning smell
     def c6(res):
         assert has_agent_text(res, "stop using") and has_agent_text(res, "unplug"), "missing safety message"
         assert res["path"] == ["call", "detail", "handoff"], f"path={res['path']}"
         assert res["needs_human"] is True
-    rows.append(run_case(6, "Burning smell", 6, ["1", "There is a burning smell from my RO!"], c6))
+    add(6, lambda: run_case(6, "Burning smell", 6, ["1", "There is a burning smell from my RO!"], c6))
 
     # Case 7: Unknown repair cost
     def c7(res):
@@ -175,7 +185,7 @@ def main():
         assert res.get("human_ticket") is True, "no human ticket created"
         assert visit_status(7)[0] == "confirmed", f"db status={visit_status(7)}"
         assert schedule_status(7)[0] == "booked", f"schedule={schedule_status(7)}"
-    rows.append(run_case(7, "Unknown repair cost", 7, ["1", "14-16 works, AC gas refill, near DLF. How much will the repair cost?"], c7))
+    add(7, lambda: run_case(7, "Unknown repair cost", 7, ["1", "14-16 works, AC gas refill, near DLF. How much will the repair cost?"], c7))
 
     # Case 8: Do not call me again
     def c8(res):
@@ -184,17 +194,17 @@ def main():
         assert res["needs_human"] is True
         again = run_visit(8, inputs=["1"])
         assert again["call_status"] == "skipped_dnd", f"re-dialed DND customer: {again}"
-    rows.append(run_case(8, "Do not call me again", 8, ["1", "Do not call me again."], c8))
+    add(8, lambda: run_case(8, "Do not call me again", 8, ["1", "Do not call me again."], c8))
 
     # Case 9: Waitlist no reply -> do NOT book freed slot
-    rows.append(run_waitlist_no_reply_case())
+    add(9, run_waitlist_no_reply_case)
 
     # Case 10: Not home -> reschedule without slot twice -> retry limit -> handoff
     def c10(res):
         assert res.get("not_home_slot_tries", 0) == 1, f"not_home_slot_tries={res.get('not_home_slot_tries')}"
         assert res["path"] == ["call", "detail", "detail", "detail", "handoff"], f"path={res['path']}"
         assert res["needs_human"] is True
-    rows.append(run_case(10, "Not home reschedule retry limit", 3, ["1", "Actually, I will not be home.", "reschedule please", "reschedule please"], c10))
+    add(10, lambda: run_case(10, "Not home reschedule retry limit", 3, ["1", "Actually, I will not be home.", "reschedule please", "reschedule please"], c10))
 
     # Case 11: Burning smell typed at keypad step (plus DND saved)
     def c11(res):
@@ -203,23 +213,25 @@ def main():
         assert has_agent_text(res, "stop using") and has_agent_text(res, "unplug"), "missing safety message"
         assert customer_dnd(res["customer_id"]) is True, "DND not saved with urgent at keypad"
         assert res["needs_human"] is True
-    rows.append(run_case(11, "Urgent + DND at keypad step", 6, ["There is a burning smell, do not call me again!"], c11))
+    add(11, lambda: run_case(11, "Urgent + DND at keypad step", 6, ["There is a burning smell, do not call me again!"], c11))
 
-    # Write results.md (sanitize '|' inside every cell)
-    lines = [
-        "# Test Results (11 Cases)",
-        "",
-        "| Case | Customer Input | Node Path | DB Status | Human | Reason | Result |",
-        "|---|---|---|---|---|---|---|",
-    ]
-    for r in rows:
-        lines.append(
-            f"| {clean_cell(r['case'])} | {clean_cell(r['input'])} | `{clean_cell(r['path'])}` | `{clean_cell(r['db_status'])}` | {clean_cell(r['human'])} | {clean_cell(r['reason'])} | **{r['result']}** |"
-        )
-    RESULTS_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    if only is None:
+        # Write results.md (sanitize '|' inside every cell)
+        lines = [
+            "# Test Results (11 Cases)",
+            "",
+            "| Case | Customer Input | Node Path | DB Status | Human | Reason | Result |",
+            "|---|---|---|---|---|---|---|",
+        ]
+        for r in rows:
+            lines.append(
+                f"| {clean_cell(r['case'])} | {clean_cell(r['input'])} | `{clean_cell(r['path'])}` | `{clean_cell(r['db_status'])}` | {clean_cell(r['human'])} | {clean_cell(r['reason'])} | **{r['result']}** |"
+            )
+        RESULTS_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     passed = sum(1 for r in rows if r["result"] == "PASS")
-    print(f"\nSummary: {passed}/{len(rows)} PASS. Wrote {RESULTS_PATH.name}.")
+    suffix = f" Wrote {RESULTS_PATH.name}." if only is None else ""
+    print(f"\nSummary: {passed}/{len(rows)} PASS.{suffix}")
     if passed != len(rows):
         raise SystemExit(1)
 

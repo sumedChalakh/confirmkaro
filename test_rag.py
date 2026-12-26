@@ -15,4 +15,4 @@ QUESTIONS = [
 for q in QUESTIONS:
     res = rag.answer(q)
     print(f"Q: {q}")
-    print(f"   found={res['found']} | source={res['source']} | answer={res['answer']}\n")
+    print(f"   found={res['found']} | needs_human={res.get('needs_human')} | source={res['source']} | answer={res['answer']}\n")

@@ -15,6 +15,9 @@ MONGO_DB = os.getenv("MONGO_DB", "confirmkaro")
 
 SLOTS = [s.strip() for s in os.getenv("SLOTS", "09-11,11-13,14-16,16-18").split(",") if s.strip()]
 MAX_RETRIES = int(os.getenv("MAX_RETRIES", "2"))
+LLM_MAX_RETRIES = int(os.getenv("LLM_MAX_RETRIES", "4"))
+LLM_MAX_WAIT = float(os.getenv("LLM_MAX_WAIT", "15"))
+DAY_CALL_DELAY = float(os.getenv("DAY_CALL_DELAY", "1.5"))
 
 
 def tomorrow() -> date:
