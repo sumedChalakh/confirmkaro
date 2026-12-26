@@ -21,6 +21,7 @@ def run_visit(visit_id: int, inputs=None, interactive: bool = False):
         "retries": 0,
         "clarify_count": 0,
         "not_home_asked": False,
+        "not_home_slot_tries": 0,
         "slot_tries": 0,
         "rag_done": False,
         "path": [],

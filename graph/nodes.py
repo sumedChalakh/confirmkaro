@@ -103,9 +103,20 @@ def call_node(state):
         prompt = CALL_PROMPT if retries == 1 else f"Sorry, I didn't catch that. {CALL_PROMPT}"
         reply, inputs, transcript = _ask(state, prompt)
 
-        _, kw_dnd = extract.kw_flags(reply)
+        kw_urg, kw_dnd = extract.kw_flags(reply)
         if kw_dnd:
             db.set_dnd(cid, True)
+        if kw_urg:
+            db.save_call(vid, cid, "", reply, "urgent", retries)
+            transcript.append({"role": "agent", "text": SAFETY_MSG})
+            return {
+                "path": path, "inputs": inputs, "transcript": transcript,
+                "retries": retries, "do_not_call": kw_dnd or state.get("do_not_call", False),
+                "call_status": "urgent", "needs_human": True,
+                "reason": "Urgent safety issue at keypad step",
+                "next_node": "handoff",
+            }
+        if kw_dnd:
             db.save_call(vid, cid, "", reply, "dnd", retries)
             transcript.append({"role": "agent", "text": DND_MSG})
             return {
@@ -252,9 +263,18 @@ def detail_node(state):
                 if details.get("slot"):
                     base.update(_check_and_book_slot(state, details, details["slot"], day))
                     return base
+                tries = state.get("not_home_slot_tries", 0)
+                if tries < 1:
+                    base.update({
+                        "not_home_slot_tries": tries + 1,
+                        "prompt_override": f"Sure. Which slot works? Options: {', '.join(config.SLOTS)}.",
+                        "next_node": "detail",
+                    })
+                    return base
                 base.update({
-                    "prompt_override": f"Sure. Which slot works? Options: {', '.join(config.SLOTS)}.",
-                    "next_node": "detail",
+                    "needs_human": True,
+                    "reason": "Not home reschedule; slot not provided after retry",
+                    "next_node": "handoff",
                 })
                 return base
             base.update({
@@ -324,7 +344,7 @@ def rag_node(state):
 
 
 def decide_node(state):
-    """Stub until Stage 5: logs call outcome and transcript."""
+    """Logs individual call outcome and transcript before the day graph's batch decide node."""
     try:
         path = list(state.get("path", [])) + ["decide"]
         decision = state.get("decision", "confirmed")

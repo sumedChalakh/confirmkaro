@@ -4,4 +4,6 @@ __pycache__/
 *.pyc
 faiss_index/
 docs/review_notes.md
+BUILD_PLAN.md
+Shramii - AI-ML Interns Assignment.pdf
 .DS_Store

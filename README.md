@@ -22,11 +22,12 @@ Text-simulated AI agent system that calls customers to confirm tomorrow's home a
 - `rag.py` — question-chunked FAISS retriever + `ChatGroq` structured output `{found, answer, source}`
 - `extract.py` — Pydantic `Detail` schema + `ChatGroq` structured extraction + keyword safety/DND backup + 429 retry
 - `data/finetune.jsonl` — 10 sample English/Hindi/Hinglish reply → JSON examples (no training)
-- `graph/state.py`, `graph/nodes.py`, `graph/flow.py` — LangGraph state, nodes (`call`, `detail`, `rag`, `decide`, `handoff`), and conditional routing
+- `graph/state.py`, `graph/nodes.py`, `graph/flow.py` — per-visit LangGraph state, nodes (`call`, `detail`, `rag`, `decide`, `handoff`), and conditional routing
+- `graph/day_flow.py` — day-level LangGraph (`run_calls -> decide -> handoff`) that calls `decide.build_schedule` after all 10 visits
 - `main.py` — scripted demo, `--interactive`, `--trace-ok`, and `--trace-fail`
-- `decide.py` — plain Python batch scheduler filling freed slots from the waiting list after confirmation
-- `run_day.py` — runs all 10 calls for tomorrow and executes the batch decision agent once
-- `run_tests.py`, `results.md` — automated 8 test cases with real assertions and saved results table
+- `decide.py` — plain Python batch scheduler filling freed slots from the waiting list only after explicit confirmation (no default confirm)
+- `run_day.py` — runs `graph/day_flow.py` with explicit waiting-list replies
+- `run_tests.py`, `results.md` — automated 11 test cases (the 8 required cases + waitlist no-reply, not-home reschedule retry limit, and urgent+DND at keypad step)
 - `docs/flow.md` — Mermaid diagram of the graph
 - `docs/integration.md` — one-page booking platform integration design
 
@@ -63,7 +64,7 @@ python run_day.py
 # 7. View tomorrow's schedule (SQL) and human cases (MongoDB)
 python queries.py
 
-# 8. Run all 8 automated test cases (writes results.md)
+# 8. Run all 11 automated test cases (writes results.md)
 python run_tests.py
 
 # 9. Generate LangSmith traces (success & graceful failure)

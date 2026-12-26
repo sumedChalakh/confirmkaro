@@ -84,7 +84,7 @@ def build_schedule(day=None, waitlist_replies=None):
                 db.save_decision(None, cid, "skipped_dnd", f"Waitlist {name} flagged do_not_call", needs_human=False)
                 continue
 
-            reply = replies.pop(0) if replies else "1"
+            reply = replies.pop(0) if replies else ""
             if reply == "1":
                 db.save_call(None, cid, "1", reply, "waitlist_confirmed", 1)
                 reason = f"Waitlist {name} confirmed freed slot {slot}"

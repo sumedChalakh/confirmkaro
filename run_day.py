@@ -1,8 +1,7 @@
 import config
-import db
 import decide
 import queries
-from main import run_visit
+from graph.day_flow import build_day_graph
 
 # Scripted replies for all 10 visits booked for tomorrow
 DAY_SCRIPT = [
@@ -18,28 +17,39 @@ DAY_SCRIPT = [
     (10, ["", ""]),
 ]
 
+# Explicit waiting-list call replies (no default confirm)
+WAITLIST_REPLIES = ["2", "1", "1", "1"]
+
 
 def run_day():
     day = config.tomorrow()
-    print(f"=== Running 10 calls for {day} ===")
-    for vid, inputs in DAY_SCRIPT:
-        res = run_visit(vid, inputs=inputs)
-        print(f"Visit {vid:2} | path={' -> '.join(res['path']):30} | {res.get('decision'):11} | {res.get('reason')}")
+    print(f"=== Running Day Graph for {day} ===")
+    app = build_day_graph()
+    out = app.invoke({
+        "day": str(day),
+        "call_script": DAY_SCRIPT,
+        "waitlist_replies": list(WAITLIST_REPLIES),
+        "day_path": [],
+    })
 
-    print("\n=== Batch Decision Agent (filling freed slots from waiting list) ===")
-    actions = decide.build_schedule(day, waitlist_replies=["2", "1", "1"])
-    for act in actions:
+    print(f"Day graph path: {' -> '.join(out['day_path'])}\n")
+    for res in out["call_results"]:
+        vid = res["visit_id"]
+        print(f"Visit {vid:2} | path={' -> '.join(res['path']):38} | {res.get('decision'):11} | {res.get('reason')}")
+
+    print("\n=== Batch Decision Actions (from LangGraph decide node) ===")
+    for act in out["actions"]:
         print(" ", act)
 
     dups = decide.duplicate_slots(day)
     print(f"\nDuplicate booked slots: {len(dups)}")
 
     print(f"\n=== Final Schedule by Technician ({day}) ===")
-    for tech, slot, cust, app, issue, status, reason in queries.tomorrow_schedule(day):
-        print(f"{tech:14} | {slot} | {cust:15} | {app:15} | {status:9} | {reason}")
+    for tech, slot, cust, app_name, issue, status, reason in queries.tomorrow_schedule(day):
+        print(f"{tech:14} | {slot} | {cust:15} | {app_name:15} | {status:9} | {reason}")
 
     print("\n=== Human Escalation Queue (MongoDB) ===")
-    for doc in queries.human_cases():
+    for doc in out["human_cases"]:
         print(f"visit={doc.get('visit_id')} | decision={doc.get('decision')} | reason={doc.get('reason')}")
 
 

@@ -48,4 +48,5 @@ flowchart LR
 - **LLM outage**: Plain Python keyword checks still catch burning smell/smoke/sparks/shock (`urgent`) and opt-out phrases (`do_not_call`). All other cases escalate to the human ops desk without crashing.
 - **RAG miss or outage**: Returns `found=false`, creates a human ticket for the question, and still lets confirmed visits finish scheduling.
 - **Webhook delivery failure**: Stored in DLQ and alerted to ops so the booking platform can reconcile from `GET /v1/confirmations/{visit_id}`.
-- **DND enforcement**: Checked before every outbound dial (regular and waiting-list); once `do_not_call=true` is persisted, the customer is never dialed again.
+- **DND & urgent enforcement**: Checked at **both** the keypad step and the detail step before any LLM call; once `do_not_call=true` is persisted, the customer is never dialed again (regular or waiting-list). Waiting-list customers are booked only on explicit confirmation (`1`); no reply leaves the slot unbooked.
+- **Batch scheduling in LangGraph**: `graph/day_flow.py` runs `run_calls -> decide -> handoff` so the decision agent runs inside the graph after all 10 calls finish.

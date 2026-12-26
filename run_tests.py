@@ -57,6 +57,10 @@ def has_agent_text(res, phrase):
     return any(t["role"] == "agent" and low in t["text"].lower() for t in res.get("transcript", []))
 
 
+def clean_cell(text):
+    return str(text).replace("|", "/")
+
+
 def run_case(num, title, vid, inputs, check_fn):
     reset_and_seed()
     res = run_visit(vid, inputs=inputs)
@@ -73,7 +77,7 @@ def run_case(num, title, vid, inputs, check_fn):
         reason = f"{reason} (FAIL: {err})"
     row = {
         "case": f"{num}. {title}",
-        "input": " | ".join(repr(x) for x in inputs),
+        "input": "; ".join(repr(x) for x in inputs),
         "path": " -> ".join(res["path"]),
         "db_status": vstat,
         "human": human,
@@ -81,6 +85,39 @@ def run_case(num, title, vid, inputs, check_fn):
         "result": "PASS" if ok else "FAIL",
     }
     print(f"[Case {num}] {row['result']} | {row['path']} | db={vstat} | human={human} | {reason}")
+    return row
+
+
+def run_waitlist_no_reply_case():
+    reset_and_seed()
+    res = run_visit(2, inputs=["2"])  # frees Amit's 09-11 slot
+    actions = decide.build_schedule(config.tomorrow(), waitlist_replies=[])
+    ok, err = True, ""
+    try:
+        assert not any(a[0] == "waitlist_filled" for a in actions), f"waitlist booked without reply: {actions}"
+        with db.pg_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT COUNT(*) FROM schedule WHERE tech_id = 2 AND visit_date = %s AND slot = '09-11' AND status = 'booked'",
+                    (config.tomorrow(),),
+                )
+                assert cur.fetchone()[0] == 0, "freed slot was booked without confirmation"
+    except AssertionError as e:
+        ok, err = False, str(e)
+
+    reason = "No waitlist reply -> slot NOT booked"
+    if err:
+        reason = f"{reason} (FAIL: {err})"
+    row = {
+        "case": "9. Waitlist no reply",
+        "input": "visit 2 cancels; waitlist_replies=[]",
+        "path": " -> ".join(res["path"]) + " -> decide(batch)",
+        "db_status": "cancelled",
+        "human": "no",
+        "reason": reason,
+        "result": "PASS" if ok else "FAIL",
+    }
+    print(f"[Case 9] {row['result']} | {row['path']} | db=cancelled | human=no | {reason}")
     return row
 
 
@@ -149,16 +186,35 @@ def main():
         assert again["call_status"] == "skipped_dnd", f"re-dialed DND customer: {again}"
     rows.append(run_case(8, "Do not call me again", 8, ["1", "Do not call me again."], c8))
 
-    # Write results.md
+    # Case 9: Waitlist no reply -> do NOT book freed slot
+    rows.append(run_waitlist_no_reply_case())
+
+    # Case 10: Not home -> reschedule without slot twice -> retry limit -> handoff
+    def c10(res):
+        assert res.get("not_home_slot_tries", 0) == 1, f"not_home_slot_tries={res.get('not_home_slot_tries')}"
+        assert res["path"] == ["call", "detail", "detail", "detail", "handoff"], f"path={res['path']}"
+        assert res["needs_human"] is True
+    rows.append(run_case(10, "Not home reschedule retry limit", 3, ["1", "Actually, I will not be home.", "reschedule please", "reschedule please"], c10))
+
+    # Case 11: Burning smell typed at keypad step (plus DND saved)
+    def c11(res):
+        assert res["path"] == ["call", "handoff"], f"path={res['path']}"
+        assert res["call_status"] == "urgent", f"call_status={res.get('call_status')}"
+        assert has_agent_text(res, "stop using") and has_agent_text(res, "unplug"), "missing safety message"
+        assert customer_dnd(res["customer_id"]) is True, "DND not saved with urgent at keypad"
+        assert res["needs_human"] is True
+    rows.append(run_case(11, "Urgent + DND at keypad step", 6, ["There is a burning smell, do not call me again!"], c11))
+
+    # Write results.md (sanitize '|' inside every cell)
     lines = [
-        "# Test Results (8 Cases)",
+        "# Test Results (11 Cases)",
         "",
         "| Case | Customer Input | Node Path | DB Status | Human | Reason | Result |",
         "|---|---|---|---|---|---|---|",
     ]
     for r in rows:
         lines.append(
-            f"| {r['case']} | {r['input']} | `{r['path']}` | `{r['db_status']}` | {r['human']} | {r['reason']} | **{r['result']}** |"
+            f"| {clean_cell(r['case'])} | {clean_cell(r['input'])} | `{clean_cell(r['path'])}` | `{clean_cell(r['db_status'])}` | {clean_cell(r['human'])} | {clean_cell(r['reason'])} | **{r['result']}** |"
         )
     RESULTS_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")
 

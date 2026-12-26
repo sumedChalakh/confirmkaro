@@ -14,6 +14,7 @@ class State(TypedDict, total=False):
     retries: int
     clarify_count: int
     not_home_asked: bool
+    not_home_slot_tries: int
     slot_tries: int
     rag_done: bool
     pending_question: str
