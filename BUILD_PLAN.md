@@ -24,13 +24,13 @@ Keys, model names and settings live in .env and config.py. Never print or commit
 | 0 | Design | DONE |
 | 1 | Databases and seed data | DONE |
 | 2 | RAG | DONE |
-| 3 | Extraction and JSONL | TODO |
-| 4 | LangGraph, calling and detail agents | TODO |
-| 5 | Decision agent and schedule | TODO |
-| 6 | 8 test cases | TODO |
-| 7 | LangSmith traces | TODO |
-| 8 | Documents | TODO |
-| 9 | Final check | TODO |
+| 3 | Extraction and JSONL | DONE |
+| 4 | LangGraph, calling and detail agents | DONE |
+| 5 | Decision agent and schedule | DONE |
+| 6 | 8 test cases | DONE |
+| 7 | LangSmith traces | VERIFY |
+| 8 | Documents | DONE |
+| 9 | Final check | DONE |
 
 ---
 
