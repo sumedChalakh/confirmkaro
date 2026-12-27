@@ -75,6 +75,9 @@ python main.py --trace-fail
 
 # 10. Optional interactive call simulation
 python main.py --interactive
+
+# 11. Launch read-only Streamlit dashboard
+streamlit run dashboard.py
 ```
 
 ### Verify Double-Booking Protection
