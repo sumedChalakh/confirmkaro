@@ -63,6 +63,8 @@ if __name__ == "__main__":
     if "--interactive" in sys.argv:
         vid = int(input("Visit ID: "))
         res = run_visit(vid, interactive=True)
+        for m in res["transcript"]:
+            print(f"{m['role']}: {m['text']}")
         print(f"\nDone | path={' -> '.join(res['path'])} | decision={res.get('decision')} | reason={res.get('reason')}")
     elif "--trace-ok" in sys.argv:
         res = run_visit(1, inputs=["1", "Confirm for 09-11, AC not cooling, near Apollo Hospital."])
